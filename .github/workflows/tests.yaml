@@ -1,0 +1,29 @@
+name: Tests
+run-name: ${{ github.ref_name }} tests 🧪
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core-tests:
+    name: Core tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S tests -B build_tests -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build_tests --config Release --parallel
+
+      - name: Run tests
+        run: ctest --test-dir build_tests -C Release --output-on-failure

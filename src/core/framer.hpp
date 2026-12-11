@@ -1,0 +1,125 @@
+/*
+obs-autoreframe
+Copyright (C) 2026 obs-autoreframe contributors
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along
+with this program. If not, see <https://www.gnu.org/licenses/>
+*/
+
+#pragma once
+
+#include "tracker.hpp"
+#include "types.hpp"
+
+#include <vector>
+
+namespace autoreframe {
+
+enum class MultiSubjectMode {
+	FrameAll = 0,     /* keep every subject in frame */
+	Largest = 1,      /* follow the biggest subject */
+	MostCentered = 2, /* follow the subject closest to the frame centre */
+	Locked = 3,       /* follow one subject chosen by the user */
+};
+
+struct FramingConfig {
+	MultiSubjectMode mode = MultiSubjectMode::FrameAll;
+
+	/* Fraction of the crop height a subject box should occupy. */
+	float face_size = 0.30f;
+	float person_size = 0.85f;
+	/* Where the centre of a face sits vertically in the crop (0 = top, 1 = bottom). */
+	float face_vertical_pos = 0.40f;
+	/* Extra horizontal room around the subject group (fraction of its width). */
+	float side_margin = 0.25f;
+
+	/* Zoom limits. max_zoom = 1 disables zooming (pan only, if aspect allows). */
+	bool auto_zoom = true;
+	float fixed_zoom = 1.5f;
+	float max_zoom = 3.0f;
+
+	/* Dead zone as a fraction of the current crop size. */
+	float dead_zone = 0.10f;
+	/* Relative zoom change needed before the zoom target is updated. */
+	float zoom_dead_zone = 0.15f;
+
+	/* Approximate time (seconds) to reach a new target. */
+	float pan_smooth_time = 0.6f;
+	float zoom_smooth_time = 1.0f;
+
+	/* Seconds to hold the last framing after losing every subject. */
+	float lost_hold_time = 2.0f;
+};
+
+/*
+ * Turns tracked subjects into a smoothly moving crop window.
+ * All public coordinates are in source pixels.
+ */
+class Framer {
+public:
+	void set_config(const FramingConfig &cfg) { cfg_ = cfg; }
+	const FramingConfig &config() const { return cfg_; }
+
+	/*
+	 * Advance the camera by dt seconds.
+	 * tracks: confirmed tracks in normalized coordinates.
+	 * src_w/src_h: source size in pixels. out_aspect: output width / height.
+	 */
+	Rect update(const std::vector<Track> &tracks, float src_w, float src_h, float out_aspect, double now, float dt);
+
+	/* Current crop window (source pixels). */
+	const Rect &crop() const { return crop_; }
+	/* Track ids currently being framed (for the debug overlay). */
+	const std::vector<int> &active_ids() const { return active_ids_; }
+
+	/* Lock onto the most relevant visible subject. Returns the locked id or 0. */
+	int lock_subject(const std::vector<Track> &tracks, float src_w, float src_h);
+	void unlock() { locked_id_ = 0; }
+	int locked_id() const { return locked_id_; }
+
+	/* Jump straight to the wide shot on the next update. */
+	void reset();
+
+	/* Largest rect with the given aspect ratio that fits in the source, centred. */
+	static Rect full_crop(float src_w, float src_h, float out_aspect);
+
+private:
+	struct Axis {
+		float value = 0.0f;
+		float velocity = 0.0f;
+	};
+
+	bool compute_desired(const std::vector<Track> &tracks, float src_w, float src_h, float out_aspect,
+			     Rect &desired);
+	const Track *pick_primary(const std::vector<Track> &tracks, float src_w, float src_h);
+	static Rect clamp_crop(Rect r, float src_w, float src_h);
+
+	FramingConfig cfg_;
+	Rect crop_;
+	Rect goal_;
+	Axis cx_, cy_, h_;
+	bool initialized_ = false;
+	bool has_goal_ = false;
+	double last_subject_time_ = -1e9;
+	int primary_id_ = 0;
+	int locked_id_ = 0;
+	Rect locked_last_box_; /* normalized */
+	SubjectClass locked_cls_ = SubjectClass::Face;
+	float last_src_w_ = 0.0f, last_src_h_ = 0.0f, last_aspect_ = 0.0f;
+	std::vector<int> active_ids_;
+};
+
+/* Critically damped smoothing (Game Programming Gems 4, "SmoothDamp"). */
+float smooth_damp(float current, float target, float &velocity, float smooth_time, float dt);
+
+} // namespace autoreframe
