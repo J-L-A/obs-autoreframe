@@ -322,8 +322,38 @@ static void test_framer_modes()
 	CHECK(f_lock.locked_id() == 9);
 }
 
+static void test_framer_lock_overrides_mode()
+{
+	const Track left = make_track(1, Rect{0.10f, 0.40f, 0.05f, 0.10f});
+	const Track right = make_track(2, Rect{0.80f, 0.40f, 0.05f, 0.10f});
+	FramingConfig cfg;
+	cfg.mode = MultiSubjectMode::FrameAll;
+	Framer f;
+	f.set_config(cfg);
+	double now = 0.0;
+
+	run_framer(f, {left, right}, 16.0f / 9.0f, now, 10);
+	CHECK(f.active_ids().size() == 2);
+
+	/* Pick the right-hand person from the list: only they are framed. */
+	CHECK(f.lock_track({left, right}, 2));
+	const Rect r = run_framer(f, {left, right}, 16.0f / 9.0f, now, 600);
+	CHECK(f.active_ids().size() == 1 && f.active_ids()[0] == 2);
+	CHECK(r.x > 0.5f * 1920.0f);
+
+	/* Locking someone who is not visible fails and keeps the current lock. */
+	CHECK(!f.lock_track({left, right}, 42));
+	CHECK(f.locked_id() == 2);
+
+	/* Releasing goes back to the mode (everyone in frame). */
+	f.unlock();
+	run_framer(f, {left, right}, 16.0f / 9.0f, now, 10);
+	CHECK(f.active_ids().size() == 2);
+}
+
 int main()
 {
+	test_framer_lock_overrides_mode();
 	test_geometry();
 	test_letterbox();
 	test_yolox_decode();

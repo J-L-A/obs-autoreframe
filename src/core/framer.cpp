@@ -148,6 +148,17 @@ int Framer::lock_subject(const std::vector<Track> &tracks, float src_w, float sr
 	return locked_id_;
 }
 
+bool Framer::lock_track(const std::vector<Track> &tracks, int track_id)
+{
+	const Track *t = find_track(tracks, track_id);
+	if (!t)
+		return false;
+	locked_id_ = t->id;
+	locked_last_box_ = t->det.box;
+	locked_cls_ = t->det.cls;
+	return true;
+}
+
 bool Framer::compute_desired(const std::vector<Track> &tracks, float src_w, float src_h, float out_aspect,
 			     Rect &desired)
 {
@@ -156,23 +167,7 @@ bool Framer::compute_desired(const std::vector<Track> &tracks, float src_w, floa
 		return false;
 
 	std::vector<const Track *> sel;
-	switch (cfg_.mode) {
-	case MultiSubjectMode::FrameAll:
-		for (const Track &t : tracks)
-			sel.push_back(&t);
-		break;
-	case MultiSubjectMode::Largest:
-	case MultiSubjectMode::MostCentered:
-		if (const Track *p = pick_primary(tracks, src_w, src_h))
-			sel.push_back(p);
-		break;
-	case MultiSubjectMode::Locked: {
-		if (locked_id_ == 0) {
-			/* Nothing locked yet: behave like "largest". */
-			if (const Track *p = pick_primary(tracks, src_w, src_h))
-				sel.push_back(p);
-			break;
-		}
+	if (locked_id_ != 0) {
 		const Track *t = find_track(tracks, locked_id_);
 		if (!t) {
 			/* Lost the identity: re-acquire the nearest subject of the same class. */
@@ -196,8 +191,19 @@ bool Framer::compute_desired(const std::vector<Track> &tracks, float src_w, floa
 			locked_cls_ = t->det.cls;
 			sel.push_back(t);
 		}
-		break;
-	}
+	} else {
+		switch (cfg_.mode) {
+		case MultiSubjectMode::FrameAll:
+			for (const Track &t : tracks)
+				sel.push_back(&t);
+			break;
+		case MultiSubjectMode::Largest:
+		case MultiSubjectMode::MostCentered:
+		case MultiSubjectMode::Locked:
+			if (const Track *p = pick_primary(tracks, src_w, src_h))
+				sel.push_back(p);
+			break;
+		}
 	}
 
 	if (sel.empty())

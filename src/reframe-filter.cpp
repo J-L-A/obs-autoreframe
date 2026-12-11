@@ -39,6 +39,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -51,8 +52,8 @@ using namespace autoreframe;
 #define S_ENABLED "enabled"
 #define S_DETECT_MODE "detect_mode"
 #define S_MULTI_MODE "multi_mode"
-#define S_LOCK "lock_subject"
-#define S_UNLOCK "unlock_subject"
+#define S_TARGET "target_subject" /* track id to follow, 0 = everyone (use the mode) */
+#define S_REFRESH "refresh_subjects"
 #define S_ASPECT "aspect"
 #define S_FACE_SIZE "face_size"
 #define S_PERSON_SIZE "person_size"
@@ -83,6 +84,7 @@ static const uint32_t kCaptureMaxSide = 640;
 
 struct OverlayBox {
 	Rect box; /* normalized */
+	int label;
 	bool active;
 	bool locked;
 };
@@ -111,6 +113,18 @@ struct reframe_filter {
 	std::vector<OverlayBox> overlay;
 	bool lock_requested = false;
 	bool unlock_requested = false;
+
+	/* Subject chooser: short on-screen numbers for tracks, and the list shown in the properties. */
+	struct VisibleSubject {
+		int id;
+		int label;
+		float cx; /* normalized horizontal centre */
+	};
+	std::map<int, int> labels; /* track id -> number shown on screen */
+	std::vector<VisibleSubject> visible;
+	bool target_pending = false;
+	int target_requested = 0;
+	int target_synced = -1; /* value last written to the settings */
 
 	/* settings */
 	bool enabled = true;
@@ -253,6 +267,12 @@ static void reframe_update(void *data, obs_data_t *settings)
 		f->debug = (int)obs_data_get_int(settings, S_DEBUG);
 		f->detect_fps = std::clamp((int)obs_data_get_int(settings, S_DETECT_FPS), 1, 60);
 		f->detect_mode = wc.mode;
+
+		const int target = (int)obs_data_get_int(settings, S_TARGET);
+		if (target != f->framer.locked_id()) {
+			f->target_requested = target;
+			f->target_pending = true;
+		}
 	}
 	f->worker->configure(wc);
 }
@@ -291,12 +311,45 @@ static bool auto_zoom_modified(obs_properties_t *props, obs_property_t *, obs_da
 	return true;
 }
 
-static bool multi_mode_modified(obs_properties_t *props, obs_property_t *, obs_data_t *settings)
+static bool refresh_clicked(obs_properties_t *, obs_property_t *, void *)
 {
-	const bool locked = obs_data_get_int(settings, S_MULTI_MODE) == (int)MultiSubjectMode::Locked;
-	obs_property_set_visible(obs_properties_get(props, S_LOCK), locked);
-	obs_property_set_visible(obs_properties_get(props, S_UNLOCK), locked);
-	return true;
+	return true; /* rebuild the properties so the subject list is current */
+}
+
+static const char *position_text(float cx)
+{
+	if (cx < 1.0f / 3.0f)
+		return T("Target.Left");
+	if (cx > 2.0f / 3.0f)
+		return T("Target.Right");
+	return T("Target.Center");
+}
+
+static void add_subject_list(obs_properties_t *props, reframe_filter *f)
+{
+	obs_property_t *p =
+		obs_properties_add_list(props, S_TARGET, T("Target"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(p, T("Target.All"), 0);
+	obs_property_set_long_description(p, T("Target.Help"));
+
+	std::vector<reframe_filter::VisibleSubject> visible;
+	int locked = 0;
+	if (f) {
+		std::lock_guard<std::mutex> lock(f->mutex);
+		visible = f->visible;
+		locked = f->framer.locked_id();
+	}
+	bool locked_listed = false;
+	char text[256];
+	for (const auto &v : visible) {
+		snprintf(text, sizeof(text), "%s %d (%s)", T("Target.Person"), v.label, position_text(v.cx));
+		obs_property_list_add_int(p, text, v.id);
+		locked_listed = locked_listed || v.id == locked;
+	}
+	if (locked && !locked_listed)
+		obs_property_list_add_int(p, T("Target.Lost"), locked);
+
+	obs_properties_add_button2(props, S_REFRESH, T("Target.Refresh"), refresh_clicked, f);
 }
 
 static bool lock_clicked(obs_properties_t *, obs_property_t *, void *data)
@@ -328,6 +381,8 @@ static obs_properties_t *reframe_properties(void *data)
 	obs_property_t *st = obs_properties_add_text(props, S_STATUS, status.c_str(), OBS_TEXT_INFO);
 	obs_property_text_set_info_type(st, status.rfind("Error", 0) == 0 ? OBS_TEXT_INFO_ERROR : OBS_TEXT_INFO_NORMAL);
 
+	add_subject_list(props, f);
+
 	obs_property_t *p =
 		obs_properties_add_list(props, S_DEBUG, T("Preview"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(p, T("Preview.Analysis"), DEBUG_FULL_FRAME);
@@ -351,10 +406,6 @@ static obs_properties_t *reframe_properties(void *data)
 	obs_property_list_add_int(p, T("MultiMode.FrameAll"), (int)MultiSubjectMode::FrameAll);
 	obs_property_list_add_int(p, T("MultiMode.Largest"), (int)MultiSubjectMode::Largest);
 	obs_property_list_add_int(p, T("MultiMode.MostCentered"), (int)MultiSubjectMode::MostCentered);
-	obs_property_list_add_int(p, T("MultiMode.Locked"), (int)MultiSubjectMode::Locked);
-	obs_property_set_modified_callback(p, multi_mode_modified);
-	obs_properties_add_button2(props, S_LOCK, T("LockSubject"), lock_clicked, f);
-	obs_properties_add_button2(props, S_UNLOCK, T("UnlockSubject"), unlock_clicked, f);
 
 	p = obs_properties_add_list(props, S_ASPECT, T("Aspect"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(p, T("Aspect.Source"), ASPECT_SOURCE);
@@ -460,6 +511,7 @@ static void *reframe_create(obs_data_t *settings, obs_source_t *source)
 	f->hk_lock = obs_hotkey_register_source(source, "AutoReframe.Lock", T("Hotkey.Lock"), hotkey_lock, f);
 	f->hk_unlock = obs_hotkey_register_source(source, "AutoReframe.Unlock", T("Hotkey.Unlock"), hotkey_unlock, f);
 
+	obs_data_set_int(settings, S_TARGET, 0); /* track ids do not survive a restart */
 	reframe_update(f, settings);
 	return f;
 }
@@ -533,6 +585,32 @@ static void reframe_tick(void *data, float seconds)
 			id ? "subject locked" : "no subject to lock");
 		f->lock_requested = false;
 	}
+	if (f->target_pending) {
+		if (f->target_requested == 0)
+			f->framer.unlock();
+		else
+			f->framer.lock_track(tracks, f->target_requested); /* ignored if no longer visible */
+		f->target_pending = false;
+		f->target_synced = -1; /* rewrite the setting to the real state */
+	}
+
+	/* On-screen numbers: keep them stable, reuse the smallest free one. */
+	const int prev_locked = f->framer.locked_id();
+	const auto prev_label = f->labels.find(prev_locked);
+	const int locked_label = prev_label != f->labels.end() ? prev_label->second : 0;
+	for (auto it = f->labels.begin(); it != f->labels.end();) {
+		const bool alive =
+			std::any_of(tracks.begin(), tracks.end(), [&](const Track &t) { return t.id == it->first; });
+		it = alive ? std::next(it) : f->labels.erase(it);
+	}
+	for (const Track &t : tracks) {
+		if (f->labels.count(t.id))
+			continue;
+		int n = 1;
+		while (std::any_of(f->labels.begin(), f->labels.end(), [&](const auto &kv) { return kv.second == n; }))
+			n++;
+		f->labels[t.id] = n;
+	}
 
 	/* The camera always moves for the result, whatever view is shown. */
 	uint32_t ow, oh;
@@ -544,12 +622,33 @@ static void reframe_tick(void *data, float seconds)
 	else if (f->crop.w <= 0.0f)
 		f->crop = Framer::full_crop((float)sw, (float)sh, aspect);
 
+	/* A re-acquired locked subject keeps its number. */
+	const int locked = f->framer.locked_id();
+	if (locked && locked != prev_locked && locked_label &&
+	    std::none_of(f->labels.begin(), f->labels.end(),
+			 [&](const auto &kv) { return kv.first != locked && kv.second == locked_label; }))
+		f->labels[locked] = locked_label;
+
+	f->visible.clear();
+	for (const Track &t : tracks)
+		f->visible.push_back({t.id, f->labels[t.id], t.det.box.cx()});
+	std::sort(f->visible.begin(), f->visible.end(), [](const auto &a, const auto &b) { return a.label < b.label; });
+
+	/* Keep the "Follow" setting in step with hotkeys and re-acquisition. */
+	if (locked != f->target_synced) {
+		obs_data_t *settings = obs_source_get_settings(f->source);
+		obs_data_set_int(settings, S_TARGET, locked);
+		obs_data_release(settings);
+		f->target_synced = locked;
+	}
+
 	f->overlay.clear();
 	if (view_mode(f) != DEBUG_OFF) {
 		const std::vector<int> &active = f->framer.active_ids();
 		for (const Track &t : tracks) {
 			OverlayBox b;
 			b.box = t.det.box;
+			b.label = f->labels[t.id];
 			b.active = std::find(active.begin(), active.end(), t.id) != active.end();
 			b.locked = t.id == f->framer.locked_id();
 			f->overlay.push_back(b);
@@ -645,6 +744,44 @@ static void draw_rect_outline(gs_eparam_t *color_param, const struct vec4 *color
 	}
 }
 
+static void fill_rect(float x, float y, float w, float h)
+{
+	if (w < 1.0f || h < 1.0f)
+		return;
+	gs_matrix_push();
+	gs_matrix_translate3f(x, y, 0.0f);
+	gs_draw_sprite(nullptr, 0, (uint32_t)w, (uint32_t)h);
+	gs_matrix_pop();
+}
+
+/* Draws a number with seven-segment glyphs (libobs has no text rendering). */
+static void draw_number(float x, float y, float h, int number)
+{
+	static const uint8_t kSegments[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+	const std::string digits = std::to_string(number);
+	const float w = std::round(h * 0.55f);
+	const float t = std::max(2.0f, std::round(h / 7.0f));
+	const float half = std::round(h / 2.0f);
+	for (char ch : digits) {
+		const uint8_t m = kSegments[ch - '0'];
+		if (m & 0x01)
+			fill_rect(x, y, w, t); /* a: top */
+		if (m & 0x02)
+			fill_rect(x + w - t, y, t, half); /* b: top right */
+		if (m & 0x04)
+			fill_rect(x + w - t, y + half, t, h - half); /* c: bottom right */
+		if (m & 0x08)
+			fill_rect(x, y + h - t, w, t); /* d: bottom */
+		if (m & 0x10)
+			fill_rect(x, y + half, t, h - half); /* e: bottom left */
+		if (m & 0x20)
+			fill_rect(x, y, t, half); /* f: top left */
+		if (m & 0x40)
+			fill_rect(x, y + half - t / 2.0f, w, t); /* g: middle */
+		x += w + t * 1.5f;
+	}
+}
+
 static void draw_overlay(reframe_filter *f, const Rect &view, uint32_t out_w, uint32_t out_h, bool show_crop)
 {
 	std::vector<OverlayBox> boxes;
@@ -663,7 +800,8 @@ static void draw_overlay(reframe_filter *f, const Rect &view, uint32_t out_w, ui
 	const float sy = (float)out_h / view.h;
 	const float thickness = std::max(2.0f, (float)out_h / 270.0f);
 
-	struct vec4 green, yellow, red, cyan, shade;
+	struct vec4 green, yellow, red, cyan, shade, black;
+	vec4_set(&black, 0.0f, 0.0f, 0.0f, 1.0f);
 	vec4_set(&shade, 0.0f, 0.0f, 0.0f, 0.55f);
 	vec4_set(&green, 0.2f, 1.0f, 0.3f, 1.0f);
 	vec4_set(&yellow, 1.0f, 0.85f, 0.1f, 1.0f);
@@ -702,6 +840,20 @@ static void draw_overlay(reframe_filter *f, const Rect &view, uint32_t out_w, ui
 			const float h = b.box.h * (float)f->src_h * sy;
 			const struct vec4 *c = b.locked ? &red : (b.active ? &green : &yellow);
 			draw_rect_outline(color, c, x, y, w, h, thickness);
+
+			/* Number badge above the box (inside it if there is no room). */
+			const float dh = std::max(12.0f, std::round((float)out_h / 30.0f));
+			const float pad = std::round(dh * 0.3f);
+			const int ndig = (int)std::to_string(b.label).size();
+			const float bw = ndig * std::round(dh * 0.55f) +
+					 (ndig - 1) * std::max(2.0f, std::round(dh / 7.0f)) * 1.5f + 2.0f * pad;
+			const float bh = dh + 2.0f * pad;
+			const float bx = std::round(x);
+			const float by = std::round(y - bh >= 0.0f ? y - bh : y);
+			gs_effect_set_vec4(color, c);
+			fill_rect(bx, by, bw, bh);
+			gs_effect_set_vec4(color, &black);
+			draw_number(bx + pad, by + pad, dh, b.label);
 		}
 		if (show_crop)
 			draw_rect_outline(color, &cyan, (crop.x - view.x) * sx, (crop.y - view.y) * sy, crop.w * sx,

@@ -29,7 +29,7 @@ enum class MultiSubjectMode {
 	FrameAll = 0,     /* keep every subject in frame */
 	Largest = 1,      /* follow the biggest subject */
 	MostCentered = 2, /* follow the subject closest to the frame centre */
-	Locked = 3,       /* follow one subject chosen by the user */
+	Locked = 3,       /* legacy value (v0.1 betas): same as Largest; locking is now independent of the mode */
 };
 
 struct FramingConfig {
@@ -82,8 +82,15 @@ public:
 	/* Track ids currently being framed (for the debug overlay). */
 	const std::vector<int> &active_ids() const { return active_ids_; }
 
+	/*
+	 * Locking follows one subject whatever the mode is. If its track is lost,
+	 * the nearest subject of the same class that appears near its last
+	 * position is picked up again.
+	 */
 	/* Lock onto the most relevant visible subject. Returns the locked id or 0. */
 	int lock_subject(const std::vector<Track> &tracks, float src_w, float src_h);
+	/* Lock onto a specific visible track. Returns false if it is not visible. */
+	bool lock_track(const std::vector<Track> &tracks, int track_id);
 	void unlock() { locked_id_ = 0; }
 	int locked_id() const { return locked_id_; }
 
