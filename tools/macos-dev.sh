@@ -41,7 +41,7 @@ deps() {
   local obs_dir=$DEPS/obs-studio-$OBS_VERSION
   if [[ ! -d $obs_dir/libobs ]]; then
     fetch "https://github.com/obsproject/obs-studio/archive/refs/tags/$OBS_VERSION.tar.gz" $OBS_SHA256 $DEPS/obs.tar.gz
-    tar -xzf $DEPS/obs.tar.gz -C $DEPS obs-studio-$OBS_VERSION/libobs
+    tar -xzf $DEPS/obs.tar.gz -C $DEPS obs-studio-$OBS_VERSION/libobs obs-studio-$OBS_VERSION/frontend/api
     printf '#pragma once\n#define OBS_RELEASE_CANDIDATE 0\n#define OBS_BETA 0\n' > $obs_dir/libobs/obsconfig.h
   fi
   local ort_dir=$DEPS/onnxruntime-osx-universal2-$ORT_VERSION
@@ -51,6 +51,7 @@ deps() {
     tar -xzf $DEPS/ort.tgz -C $DEPS
   fi
   OBS_INC=$obs_dir/libobs
+  OBS_FRONTEND_INC=$obs_dir/frontend/api
   ORT_DIR=$ort_dir
 }
 
@@ -67,7 +68,7 @@ build() {
     $ROOT/src/plugin-support.c.in > $OUT/plugin-support.c
 
   local -a common=(-O2 -g -arch $arch -mmacosx-version-min=13.4 -fvisibility=hidden
-    -I$OBS_INC -I$ROOT/src -isystem $ORT_DIR/include)
+    -I$OBS_INC -I$OBS_FRONTEND_INC -I$ROOT/src -isystem $ORT_DIR/include)
   local -a warn=(-Wall -Wextra -Werror -Wno-missing-field-initializers -Wno-unused-function
     -Wshorten-64-to-32 -Wno-error=shorten-64-to-32 -Wcomma -Wsign-compare -Wvla)
 
@@ -81,6 +82,7 @@ build() {
 
   clang++ -bundle -arch $arch -mmacosx-version-min=13.4 $OUT/obj/*.o \
     -F $OBS_APP/Contents/Frameworks -framework libobs \
+    $OBS_APP/Contents/Frameworks/obs-frontend-api.dylib \
     $ORT_DIR/lib/libonnxruntime.$ORT_VERSION.dylib -Wl,-rpath,@loader_path/../Frameworks \
     -o $bundle/MacOS/$NAME 2> >(grep -v "built for newer version" >&2)
 

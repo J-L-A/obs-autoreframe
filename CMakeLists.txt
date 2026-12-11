@@ -4,7 +4,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCO
 
 project(${_name} VERSION ${_version})
 
-option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" OFF)
+option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 option(ENABLE_QT "Use Qt functionality" OFF)
 
 include(compilerconfig)
@@ -44,6 +44,8 @@ target_sources(
     src/reframe-filter.h
     src/inference-worker.cpp
     src/inference-worker.hpp
+    src/live-state.cpp
+    src/live-state.hpp
     src/core/types.cpp
     src/core/types.hpp
     src/core/preprocess.cpp

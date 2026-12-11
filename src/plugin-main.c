@@ -19,6 +19,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <obs-module.h>
 #include <plugin-support.h>
 
+#include "live-state.hpp"
 #include "reframe-filter.h"
 
 OBS_DECLARE_MODULE()
@@ -32,11 +33,13 @@ MODULE_EXPORT const char *obs_module_description(void)
 bool obs_module_load(void)
 {
 	register_reframe_filter();
+	live_state_init();
 	obs_log(LOG_INFO, "plugin loaded successfully (version %s)", PLUGIN_VERSION);
 	return true;
 }
 
 void obs_module_unload(void)
 {
+	live_state_shutdown();
 	obs_log(LOG_INFO, "plugin unloaded");
 }

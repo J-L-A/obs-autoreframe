@@ -27,6 +27,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "core/framer.hpp"
 #include "core/tracker.hpp"
 #include "inference-worker.hpp"
+#include "live-state.hpp"
 
 #include <obs-module.h>
 #include <graphics/graphics.h>
@@ -68,12 +69,13 @@ using namespace autoreframe;
 #define S_PERSON_THRESHOLD "person_threshold"
 #define S_DEVICE "device"
 #define S_THREADS "threads"
-#define S_DEBUG "debug_view"
+#define S_DEBUG "debug_view" /* the "Preview" selector */
 #define S_STATUS "status"
 
 #define T(x) obs_module_text(x)
 
 enum AspectChoice { ASPECT_SOURCE = 0, ASPECT_16_9, ASPECT_9_16, ASPECT_1_1, ASPECT_4_3, ASPECT_4_5, ASPECT_21_9 };
+/* What the filter shows. Anything but DEBUG_OFF is a local analysis view only. */
 enum DebugView { DEBUG_OFF = 0, DEBUG_BOXES = 1, DEBUG_FULL_FRAME = 2 };
 
 /* Longest side of the frame copied to the CPU for detection. */
@@ -147,10 +149,20 @@ static float aspect_value(int choice, uint32_t src_w, uint32_t src_h)
 	}
 }
 
-/* Output size: the largest rectangle of the chosen aspect ratio that fits the source. */
-static void output_size(const reframe_filter *f, uint32_t src_w, uint32_t src_h, uint32_t &out_w, uint32_t &out_h)
+/*
+ * The view actually rendered. Analysis views are never sent to a stream,
+ * recording, virtual camera or replay buffer: while any of those is active
+ * the filter always renders the clean result.
+ */
+static int view_mode(const reframe_filter *f)
 {
-	if (!src_w || !src_h || f->aspect == ASPECT_SOURCE || f->debug == DEBUG_FULL_FRAME) {
+	return live_output_active() ? DEBUG_OFF : f->debug;
+}
+
+/* Size of the reframed result: the largest rectangle of the chosen aspect ratio that fits the source. */
+static void result_size(const reframe_filter *f, uint32_t src_w, uint32_t src_h, uint32_t &out_w, uint32_t &out_h)
+{
+	if (!src_w || !src_h || f->aspect == ASPECT_SOURCE) {
 		out_w = src_w;
 		out_h = src_h;
 		return;
@@ -160,6 +172,17 @@ static void output_size(const reframe_filter *f, uint32_t src_w, uint32_t src_h,
 	out_h = std::max<uint32_t>(2, (uint32_t)std::lround(full.h / 2.0f) * 2);
 	out_w = std::min(out_w, src_w);
 	out_h = std::min(out_h, src_h);
+}
+
+/* Size of what the filter renders: the whole source in the analysis view, the result otherwise. */
+static void output_size(const reframe_filter *f, uint32_t src_w, uint32_t src_h, uint32_t &out_w, uint32_t &out_h)
+{
+	if (view_mode(f) == DEBUG_FULL_FRAME) {
+		out_w = src_w;
+		out_h = src_h;
+		return;
+	}
+	result_size(f, src_w, src_h, out_w, out_h);
 }
 
 static void source_size(reframe_filter *f, uint32_t &w, uint32_t &h)
@@ -255,7 +278,7 @@ static void reframe_defaults(obs_data_t *settings)
 	obs_data_set_default_double(settings, S_PERSON_THRESHOLD, 0.45);
 	obs_data_set_default_int(settings, S_DEVICE, (int)Device::Auto);
 	obs_data_set_default_int(settings, S_THREADS, 2);
-	obs_data_set_default_int(settings, S_DEBUG, DEBUG_OFF);
+	obs_data_set_default_int(settings, S_DEBUG, DEBUG_FULL_FRAME);
 }
 
 static bool auto_zoom_modified(obs_properties_t *props, obs_property_t *, obs_data_t *settings)
@@ -305,10 +328,21 @@ static obs_properties_t *reframe_properties(void *data)
 	obs_property_t *st = obs_properties_add_text(props, S_STATUS, status.c_str(), OBS_TEXT_INFO);
 	obs_property_text_set_info_type(st, status.rfind("Error", 0) == 0 ? OBS_TEXT_INFO_ERROR : OBS_TEXT_INFO_NORMAL);
 
+	obs_property_t *p =
+		obs_properties_add_list(props, S_DEBUG, T("Preview"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(p, T("Preview.Analysis"), DEBUG_FULL_FRAME);
+	obs_property_list_add_int(p, T("Preview.ResultBoxes"), DEBUG_BOXES);
+	obs_property_list_add_int(p, T("Preview.Result"), DEBUG_OFF);
+	obs_property_set_long_description(p, T("Preview.Help"));
+	if (live_output_active()) {
+		obs_property_t *live =
+			obs_properties_add_text(props, "live_notice", T("Preview.LiveNotice"), OBS_TEXT_INFO);
+		obs_property_text_set_info_type(live, OBS_TEXT_INFO_WARNING);
+	}
+
 	obs_properties_add_bool(props, S_ENABLED, T("Enabled"));
 
-	obs_property_t *p = obs_properties_add_list(props, S_DETECT_MODE, T("DetectMode"), OBS_COMBO_TYPE_LIST,
-						    OBS_COMBO_FORMAT_INT);
+	p = obs_properties_add_list(props, S_DETECT_MODE, T("DetectMode"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(p, T("DetectMode.Faces"), (int)DetectMode::Faces);
 	obs_property_list_add_int(p, T("DetectMode.People"), (int)DetectMode::People);
 	obs_property_list_add_int(p, T("DetectMode.FacesThenPeople"), (int)DetectMode::FacesThenPeople);
@@ -375,11 +409,6 @@ static obs_properties_t *reframe_properties(void *data)
 #endif
 	obs_properties_add_int_slider(det, S_THREADS, T("Threads"), 1, 8, 1);
 	obs_properties_add_group(props, "group_detection", T("Group.Detection"), OBS_GROUP_NORMAL, det);
-
-	p = obs_properties_add_list(props, S_DEBUG, T("Debug"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-	obs_property_list_add_int(p, T("Debug.Off"), DEBUG_OFF);
-	obs_property_list_add_int(p, T("Debug.Boxes"), DEBUG_BOXES);
-	obs_property_list_add_int(p, T("Debug.FullFrame"), DEBUG_FULL_FRAME);
 
 	return props;
 }
@@ -505,9 +534,10 @@ static void reframe_tick(void *data, float seconds)
 		f->lock_requested = false;
 	}
 
+	/* The camera always moves for the result, whatever view is shown. */
 	uint32_t ow, oh;
-	output_size(f, sw, sh, ow, oh);
-	const float aspect = f->debug == DEBUG_FULL_FRAME ? aspect_value(f->aspect, sw, sh) : (float)ow / (float)oh;
+	result_size(f, sw, sh, ow, oh);
+	const float aspect = (float)ow / (float)oh;
 
 	if (f->enabled)
 		f->crop = f->framer.update(tracks, (float)sw, (float)sh, aspect, f->now, seconds);
@@ -515,7 +545,7 @@ static void reframe_tick(void *data, float seconds)
 		f->crop = Framer::full_crop((float)sw, (float)sh, aspect);
 
 	f->overlay.clear();
-	if (f->debug != DEBUG_OFF) {
+	if (view_mode(f) != DEBUG_OFF) {
 		const std::vector<int> &active = f->framer.active_ids();
 		for (const Track &t : tracks) {
 			OverlayBox b;
@@ -633,7 +663,8 @@ static void draw_overlay(reframe_filter *f, const Rect &view, uint32_t out_w, ui
 	const float sy = (float)out_h / view.h;
 	const float thickness = std::max(2.0f, (float)out_h / 270.0f);
 
-	struct vec4 green, yellow, red, cyan;
+	struct vec4 green, yellow, red, cyan, shade;
+	vec4_set(&shade, 0.0f, 0.0f, 0.0f, 0.55f);
 	vec4_set(&green, 0.2f, 1.0f, 0.3f, 1.0f);
 	vec4_set(&yellow, 1.0f, 0.85f, 0.1f, 1.0f);
 	vec4_set(&red, 1.0f, 0.25f, 0.25f, 1.0f);
@@ -642,6 +673,28 @@ static void draw_overlay(reframe_filter *f, const Rect &view, uint32_t out_w, ui
 	gs_blend_state_push();
 	gs_reset_blend_state();
 	while (gs_effect_loop(solid, "Solid")) {
+		if (show_crop) {
+			/* Darken what falls outside the result (edges snapped to whole pixels: no seams). */
+			const float cx0 = std::round((crop.x - view.x) * sx), cy0 = std::round((crop.y - view.y) * sy);
+			const float cx1 = std::round((crop.x + crop.w - view.x) * sx);
+			const float cy1 = std::round((crop.y + crop.h - view.y) * sy);
+			const float W = (float)out_w, H = (float)out_h;
+			gs_effect_set_vec4(color, &shade);
+			const float shades[4][4] = {
+				{0.0f, 0.0f, W, cy0},
+				{0.0f, cy1, W, H - cy1},
+				{0.0f, cy0, cx0, cy1 - cy0},
+				{cx1, cy0, W - cx1, cy1 - cy0},
+			};
+			for (const auto &r : shades) {
+				if (r[2] < 1.0f || r[3] < 1.0f)
+					continue;
+				gs_matrix_push();
+				gs_matrix_translate3f(r[0], r[1], 0.0f);
+				gs_draw_sprite(nullptr, 0, (uint32_t)r[2], (uint32_t)r[3]);
+				gs_matrix_pop();
+			}
+		}
 		for (const OverlayBox &b : boxes) {
 			const float x = (b.box.x * (float)f->src_w - view.x) * sx;
 			const float y = (b.box.y * (float)f->src_h - view.y) * sy;
@@ -671,11 +724,12 @@ static void reframe_render(void *data, gs_effect_t *)
 
 	capture_for_detection(f, target, sw, sh);
 
+	const int mode = view_mode(f);
 	uint32_t ow, oh;
 	output_size(f, sw, sh, ow, oh);
 
 	Rect view;
-	if (f->debug == DEBUG_FULL_FRAME) {
+	if (mode == DEBUG_FULL_FRAME) {
 		view = Rect{0.0f, 0.0f, (float)sw, (float)sh};
 	} else {
 		std::lock_guard<std::mutex> lock(f->mutex);
@@ -695,8 +749,8 @@ static void reframe_render(void *data, gs_effect_t *)
 
 	obs_source_process_filter_end(f->source, f->effect, ow, oh);
 
-	if (f->debug != DEBUG_OFF)
-		draw_overlay(f, view, ow, oh, f->debug == DEBUG_FULL_FRAME);
+	if (mode != DEBUG_OFF)
+		draw_overlay(f, view, ow, oh, mode == DEBUG_FULL_FRAME);
 }
 
 static struct obs_source_info make_reframe_filter_info()
