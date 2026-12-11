@@ -279,6 +279,8 @@ static bool multi_mode_modified(obs_properties_t *props, obs_property_t *, obs_d
 static bool lock_clicked(obs_properties_t *, obs_property_t *, void *data)
 {
 	auto *f = static_cast<reframe_filter *>(data);
+	if (!f)
+		return false;
 	std::lock_guard<std::mutex> lock(f->mutex);
 	f->lock_requested = true;
 	return false;
@@ -287,6 +289,8 @@ static bool lock_clicked(obs_properties_t *, obs_property_t *, void *data)
 static bool unlock_clicked(obs_properties_t *, obs_property_t *, void *data)
 {
 	auto *f = static_cast<reframe_filter *>(data);
+	if (!f)
+		return false;
 	std::lock_guard<std::mutex> lock(f->mutex);
 	f->unlock_requested = true;
 	return false;
@@ -315,8 +319,8 @@ static obs_properties_t *reframe_properties(void *data)
 	obs_property_list_add_int(p, T("MultiMode.MostCentered"), (int)MultiSubjectMode::MostCentered);
 	obs_property_list_add_int(p, T("MultiMode.Locked"), (int)MultiSubjectMode::Locked);
 	obs_property_set_modified_callback(p, multi_mode_modified);
-	obs_properties_add_button(props, S_LOCK, T("LockSubject"), lock_clicked);
-	obs_properties_add_button(props, S_UNLOCK, T("UnlockSubject"), unlock_clicked);
+	obs_properties_add_button2(props, S_LOCK, T("LockSubject"), lock_clicked, f);
+	obs_properties_add_button2(props, S_UNLOCK, T("UnlockSubject"), unlock_clicked, f);
 
 	p = obs_properties_add_list(props, S_ASPECT, T("Aspect"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(p, T("Aspect.Source"), ASPECT_SOURCE);

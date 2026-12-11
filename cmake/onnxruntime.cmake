@@ -18,8 +18,7 @@ if(APPLE)
     URL
       "https://github.com/microsoft/onnxruntime/releases/download/v${AUTOREFRAME_ORT_VERSION}/onnxruntime-osx-universal2-${AUTOREFRAME_ORT_VERSION}.tgz"
     URL_HASH SHA256=49ae8e3a66ccb18d98ad3fe7f5906b6d7887df8a5edd40f49eb2b14e20885809
-    DOWNLOAD_EXTRACT_TIMESTAMP
-    TRUE
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
   )
   FetchContent_MakeAvailable(onnxruntime)
   set(ORT_INCLUDE_DIR "${onnxruntime_SOURCE_DIR}/include")
@@ -32,8 +31,7 @@ elseif(WIN32)
       "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/${AUTOREFRAME_ORT_DML_VERSION}/microsoft.ml.onnxruntime.directml.${AUTOREFRAME_ORT_DML_VERSION}.nupkg"
     URL_HASH SHA256=a33ec2382b3c440bab74042a135733bb6e5085f293b908d3997688a58fe307e7
     DOWNLOAD_NAME onnxruntime-directml.zip
-    DOWNLOAD_EXTRACT_TIMESTAMP
-    TRUE
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
   )
   FetchContent_Declare(
     directml
@@ -41,8 +39,7 @@ elseif(WIN32)
       "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/${AUTOREFRAME_DIRECTML_VERSION}/microsoft.ai.directml.${AUTOREFRAME_DIRECTML_VERSION}.nupkg"
     URL_HASH SHA256=4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9
     DOWNLOAD_NAME directml.zip
-    DOWNLOAD_EXTRACT_TIMESTAMP
-    TRUE
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
   )
   FetchContent_MakeAvailable(onnxruntime directml)
   set(ORT_INCLUDE_DIR "${onnxruntime_SOURCE_DIR}/build/native/include")
@@ -60,8 +57,7 @@ else()
     URL
       "https://github.com/microsoft/onnxruntime/releases/download/v${AUTOREFRAME_ORT_VERSION}/onnxruntime-linux-x64-${AUTOREFRAME_ORT_VERSION}.tgz"
     URL_HASH SHA256=1fa4dcaef22f6f7d5cd81b28c2800414350c10116f5fdd46a2160082551c5f9b
-    DOWNLOAD_EXTRACT_TIMESTAMP
-    TRUE
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
   )
   FetchContent_MakeAvailable(onnxruntime)
   set(ORT_INCLUDE_DIR "${onnxruntime_SOURCE_DIR}/include")
