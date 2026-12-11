@@ -22,6 +22,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "tracker.hpp"
 #include "types.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -351,8 +352,81 @@ static void test_framer_lock_overrides_mode()
 	CHECK(f.active_ids().size() == 2);
 }
 
+static void test_motion_curves()
+{
+	const MotionCurve curves[] = {MotionCurve::Spring, MotionCurve::EaseInOut, MotionCurve::EaseOut,
+				      MotionCurve::Linear};
+	const float dt = 1.0f / 60.0f;
+	for (MotionCurve c : curves) {
+		/* Reaches the target without overshooting. */
+		float x = 0.0f, v = 0.0f, max_x = 0.0f;
+		for (int i = 0; i < 600; i++) {
+			x = motion_step(c, x, 480.0f, v, 1.0f, 480.0f, dt);
+			max_x = std::max(max_x, x);
+		}
+		CHECK_NEAR(x, 480.0, 0.5);
+		CHECK(max_x <= 480.0f + 1e-3f);
+
+		/* Retarget backwards mid-move: position stays continuous, no teleport. */
+		x = 0.0f;
+		v = 0.0f;
+		for (int i = 0; i < 20; i++)
+			x = motion_step(c, x, 480.0f, v, 1.0f, 480.0f, dt);
+		float prev = x, max_step = 0.0f;
+		for (int i = 0; i < 600; i++) {
+			x = motion_step(c, x, 0.0f, v, 1.0f, 480.0f, dt);
+			max_step = std::max(max_step, std::fabs(x - prev));
+			prev = x;
+		}
+		CHECK_NEAR(x, 0.0, 0.5);
+		CHECK(max_step < 480.0f * 0.2f);
+	}
+
+	/* EaseInOut never changes speed faster than its acceleration limit. */
+	{
+		float x = 0.0f, v = 0.0f, prev_v = 0.0f, max_dv = 0.0f;
+		const float accel = 4.0f * 480.0f / (1.0f * 1.0f);
+		for (int i = 0; i < 30; i++) {
+			x = motion_step(MotionCurve::EaseInOut, x, 480.0f, v, 1.0f, 480.0f, dt);
+			max_dv = std::max(max_dv, std::fabs(v - prev_v));
+			prev_v = v;
+		}
+		for (int i = 0; i < 300; i++) {
+			x = motion_step(MotionCurve::EaseInOut, x, -480.0f, v, 1.0f, 480.0f, dt);
+			max_dv = std::max(max_dv, std::fabs(v - prev_v));
+			prev_v = v;
+		}
+		CHECK(max_dv <= accel * dt * 1.01f);
+	}
+
+	/* Presets are ordered from fastest to slowest. */
+	const MotionPreset order[] = {MotionPreset::Fast, MotionPreset::Responsive, MotionPreset::Robotic,
+				      MotionPreset::Smooth, MotionPreset::Cinematic};
+	float last_t = 0.0f;
+	for (MotionPreset p : order) {
+		FramingConfig cfg;
+		apply_motion_preset(cfg, p);
+		float x = 0.0f, v = 0.0f, t = 0.0f;
+		while (x < 0.95f * 480.0f && t < 10.0f) {
+			x = motion_step(cfg.curve, x, 480.0f, v, cfg.pan_smooth_time, 480.0f, dt);
+			t += dt;
+		}
+		CHECK(t > last_t);
+		last_t = t;
+	}
+
+	/* Custom keeps hand-set values. */
+	FramingConfig custom;
+	custom.pan_smooth_time = 3.3f;
+	custom.curve = MotionCurve::Linear;
+	apply_motion_preset(custom, MotionPreset::Custom);
+	CHECK_NEAR(custom.pan_smooth_time, 3.3, 1e-6);
+	CHECK(custom.curve == MotionCurve::Linear);
+}
+
 int main()
 {
+	test_motion_curves();
 	test_framer_lock_overrides_mode();
 	test_geometry();
 	test_letterbox();

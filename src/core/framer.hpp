@@ -32,6 +32,21 @@ enum class MultiSubjectMode {
 	Locked = 3,       /* legacy value (v0.1 betas): same as Largest; locking is now independent of the mode */
 };
 
+/* Shape of the camera moves. All of them can be retargeted mid-move without velocity jumps. */
+enum class MotionCurve {
+	Spring = 0,    /* critically damped spring: natural, gentle start and stop */
+	EaseInOut = 1, /* constant acceleration, cruise, constant braking (S-curve) */
+	EaseOut = 2,   /* starts at once, slows down exponentially near the target */
+	Linear = 3,    /* constant speed with very short ramps (robotic / PTZ look) */
+};
+
+/* Ready-made motion styles. Custom keeps the values set by hand. */
+enum class MotionPreset { Cinematic = 0, Smooth = 1, Responsive = 2, Fast = 3, Robotic = 4, Custom = 5 };
+
+struct FramingConfig;
+/* Fill the curve, timing and dead-zone fields of `cfg` for a preset (no-op for Custom). */
+void apply_motion_preset(FramingConfig &cfg, MotionPreset preset);
+
 struct FramingConfig {
 	MultiSubjectMode mode = MultiSubjectMode::FrameAll;
 
@@ -53,7 +68,8 @@ struct FramingConfig {
 	/* Relative zoom change needed before the zoom target is updated. */
 	float zoom_dead_zone = 0.15f;
 
-	/* Approximate time (seconds) to reach a new target. */
+	/* Speed curve and approximate time (seconds) of a typical move. */
+	MotionCurve curve = MotionCurve::Spring;
 	float pan_smooth_time = 0.6f;
 	float zoom_smooth_time = 1.0f;
 
@@ -128,5 +144,12 @@ private:
 
 /* Critically damped smoothing (Game Programming Gems 4, "SmoothDamp"). */
 float smooth_damp(float current, float target, float &velocity, float smooth_time, float dt);
+
+/*
+ * Advance one axis by dt with the given curve. `time` is the duration of a
+ * typical move and `ref` its length (a quarter of the frame), which sets the
+ * speed and acceleration of the EaseInOut and Linear curves.
+ */
+float motion_step(MotionCurve curve, float current, float target, float &velocity, float time, float ref, float dt);
 
 } // namespace autoreframe

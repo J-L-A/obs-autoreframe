@@ -43,6 +43,102 @@ float smooth_damp(float current, float target, float &velocity, float smooth_tim
 	return output;
 }
 
+void apply_motion_preset(FramingConfig &cfg, MotionPreset preset)
+{
+	struct Values {
+		MotionCurve curve;
+		float pan, zoom, dead, zoom_dead;
+	};
+	Values v;
+	switch (preset) {
+	case MotionPreset::Cinematic:
+		v = {MotionCurve::EaseInOut, 2.6f, 3.0f, 0.15f, 0.20f};
+		break;
+	case MotionPreset::Smooth:
+		v = {MotionCurve::Spring, 0.6f, 1.0f, 0.10f, 0.15f};
+		break;
+	case MotionPreset::Responsive:
+		v = {MotionCurve::Spring, 0.3f, 0.6f, 0.06f, 0.10f};
+		break;
+	case MotionPreset::Fast:
+		v = {MotionCurve::EaseOut, 0.5f, 0.8f, 0.04f, 0.08f};
+		break;
+	case MotionPreset::Robotic:
+		v = {MotionCurve::Linear, 1.2f, 1.6f, 0.10f, 0.15f};
+		break;
+	case MotionPreset::Custom:
+	default:
+		return;
+	}
+	cfg.curve = v.curve;
+	cfg.pan_smooth_time = v.pan;
+	cfg.zoom_smooth_time = v.zoom;
+	cfg.dead_zone = v.dead;
+	cfg.zoom_dead_zone = v.zoom_dead;
+}
+
+/* Acceleration-limited move: speeds up at `accel`, cruises at `vmax` and brakes to stop on the target. */
+static float accel_limited_step(float x, float target, float &v, float vmax, float accel, float dt)
+{
+	const float d = target - x;
+	const float dist = std::fabs(d);
+	const float dir = d >= 0.0f ? 1.0f : -1.0f;
+	float v_along = v * dir; /* speed towards the target (negative = moving away) */
+
+	if (dist < 1e-3f && std::fabs(v) < accel * dt) {
+		v = 0.0f;
+		return target;
+	}
+	if (v_along < 0.0f) {
+		/* Moving away: brake first. */
+		v_along = std::min(0.0f, v_along + accel * dt);
+	} else {
+		/*
+		 * Fastest speed that can still stop on the target when braking by
+		 * accel*dt per frame (discrete version of sqrt(2 * accel * dist)).
+		 */
+		const float adt = accel * dt;
+		const float stop_speed = adt * (-0.5f + std::sqrt(0.25f + 2.0f * dist / (adt * dt)));
+		v_along = std::min({v_along + accel * dt, vmax, stop_speed});
+	}
+	float nx = x + dir * v_along * dt;
+	if ((target - nx) * dir < 0.0f) { /* would pass the target */
+		nx = target;
+		v_along = 0.0f;
+	}
+	v = dir * v_along;
+	return nx;
+}
+
+float motion_step(MotionCurve curve, float current, float target, float &velocity, float time, float ref, float dt)
+{
+	if (dt <= 0.0f)
+		return current;
+	time = std::max(0.01f, time);
+	ref = std::max(1e-3f, ref);
+	switch (curve) {
+	case MotionCurve::EaseInOut: {
+		/* A move of `ref` is a symmetric S-curve lasting `time`. */
+		const float accel = 4.0f * ref / (time * time);
+		return accel_limited_step(current, target, velocity, 2.0f * ref / time, accel, dt);
+	}
+	case MotionCurve::Linear: {
+		/* Constant speed covering `ref` in `time`, with ramps of ~5% of it. */
+		const float vmax = ref / time;
+		return accel_limited_step(current, target, velocity, vmax, vmax / (0.05f * time), dt);
+	}
+	case MotionCurve::EaseOut: {
+		/* Exponential approach: 95% of the way after `time`. */
+		const float next = target + (current - target) * std::exp(-3.0f * dt / time);
+		velocity = (next - current) / dt;
+		return next;
+	}
+	case MotionCurve::Spring:
+	default:
+		return smooth_damp(current, target, velocity, time, dt);
+	}
+}
+
 Rect Framer::full_crop(float src_w, float src_h, float out_aspect)
 {
 	if (src_w <= 0.0f || src_h <= 0.0f || out_aspect <= 0.0f)
@@ -294,9 +390,12 @@ Rect Framer::update(const std::vector<Track> &tracks, float src_w, float src_h, 
 		has_goal_ = false;
 	}
 
-	cx_.value = smooth_damp(cx_.value, goal_.cx(), cx_.velocity, cfg_.pan_smooth_time, dt);
-	cy_.value = smooth_damp(cy_.value, goal_.cy(), cy_.velocity, cfg_.pan_smooth_time, dt);
-	h_.value = smooth_damp(h_.value, goal_.h, h_.velocity, cfg_.zoom_smooth_time, dt);
+	/* A "typical move" is a quarter of the frame for pans and half of it for zooms. */
+	cx_.value =
+		motion_step(cfg_.curve, cx_.value, goal_.cx(), cx_.velocity, cfg_.pan_smooth_time, full.w * 0.25f, dt);
+	cy_.value =
+		motion_step(cfg_.curve, cy_.value, goal_.cy(), cy_.velocity, cfg_.pan_smooth_time, full.h * 0.25f, dt);
+	h_.value = motion_step(cfg_.curve, h_.value, goal_.h, h_.velocity, cfg_.zoom_smooth_time, full.h * 0.5f, dt);
 
 	const float h = std::clamp(h_.value, 1.0f, full.h);
 	const float w = h * out_aspect;

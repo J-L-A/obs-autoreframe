@@ -65,6 +65,8 @@ using namespace autoreframe;
 #define S_ZOOM_SMOOTH "zoom_smooth_time"
 #define S_DEAD_ZONE "dead_zone"
 #define S_LOST_HOLD "lost_hold_time"
+#define S_MOTION_PRESET "motion_preset"
+#define S_CURVE "motion_curve"
 #define S_DETECT_FPS "detect_fps"
 #define S_FACE_THRESHOLD "face_threshold"
 #define S_PERSON_THRESHOLD "person_threshold"
@@ -139,6 +141,14 @@ struct reframe_filter {
 	obs_hotkey_id hk_toggle = OBS_INVALID_HOTKEY_ID;
 	obs_hotkey_id hk_lock = OBS_INVALID_HOTKEY_ID;
 	obs_hotkey_id hk_unlock = OBS_INVALID_HOTKEY_ID;
+
+	/* One hotkey per motion style. */
+	struct PresetHotkey {
+		reframe_filter *filter = nullptr;
+		MotionPreset preset = MotionPreset::Smooth;
+		obs_hotkey_id id = OBS_INVALID_HOTKEY_ID;
+	};
+	PresetHotkey preset_hotkeys[5];
 };
 
 /* ---- helpers ------------------------------------------------------------ */
@@ -245,6 +255,8 @@ static void reframe_update(void *data, obs_data_t *settings)
 	fc.zoom_smooth_time = (float)obs_data_get_double(settings, S_ZOOM_SMOOTH);
 	fc.dead_zone = (float)obs_data_get_int(settings, S_DEAD_ZONE) / 100.0f;
 	fc.lost_hold_time = (float)obs_data_get_double(settings, S_LOST_HOLD);
+	fc.curve = (MotionCurve)obs_data_get_int(settings, S_CURVE);
+	apply_motion_preset(fc, (MotionPreset)obs_data_get_int(settings, S_MOTION_PRESET));
 
 	WorkerConfig wc;
 	wc.mode = (DetectMode)obs_data_get_int(settings, S_DETECT_MODE);
@@ -293,12 +305,37 @@ static void reframe_defaults(obs_data_t *settings)
 	obs_data_set_default_double(settings, S_ZOOM_SMOOTH, 1.0);
 	obs_data_set_default_int(settings, S_DEAD_ZONE, 10);
 	obs_data_set_default_double(settings, S_LOST_HOLD, 2.0);
+	obs_data_set_default_int(settings, S_MOTION_PRESET, (int)MotionPreset::Smooth);
+	obs_data_set_default_int(settings, S_CURVE, (int)MotionCurve::Spring);
 	obs_data_set_default_int(settings, S_DETECT_FPS, 10);
 	obs_data_set_default_double(settings, S_FACE_THRESHOLD, 0.6);
 	obs_data_set_default_double(settings, S_PERSON_THRESHOLD, 0.45);
 	obs_data_set_default_int(settings, S_DEVICE, (int)Device::Auto);
 	obs_data_set_default_int(settings, S_THREADS, 2);
 	obs_data_set_default_int(settings, S_DEBUG, DEBUG_FULL_FRAME);
+}
+
+/*
+ * Presets hide the manual motion controls and copy their values into them,
+ * so switching to "Custom" starts from the style that was in use.
+ */
+static bool motion_preset_modified(obs_properties_t *props, obs_property_t *, obs_data_t *settings)
+{
+	const auto preset = (MotionPreset)obs_data_get_int(settings, S_MOTION_PRESET);
+	const bool custom = preset == MotionPreset::Custom;
+	if (!custom) {
+		FramingConfig fc;
+		apply_motion_preset(fc, preset);
+		obs_data_set_int(settings, S_CURVE, (int)fc.curve);
+		obs_data_set_double(settings, S_PAN_SMOOTH, fc.pan_smooth_time);
+		obs_data_set_double(settings, S_ZOOM_SMOOTH, fc.zoom_smooth_time);
+		obs_data_set_int(settings, S_DEAD_ZONE, (int)std::lround(fc.dead_zone * 100.0f));
+	}
+	obs_property_set_visible(obs_properties_get(props, S_CURVE), custom);
+	obs_property_set_visible(obs_properties_get(props, S_PAN_SMOOTH), custom);
+	obs_property_set_visible(obs_properties_get(props, S_ZOOM_SMOOTH), custom);
+	obs_property_set_visible(obs_properties_get(props, S_DEAD_ZONE), custom);
+	return true;
 }
 
 static bool auto_zoom_modified(obs_properties_t *props, obs_property_t *, obs_data_t *settings)
@@ -395,6 +432,17 @@ static obs_properties_t *reframe_properties(void *data)
 		obs_property_text_set_info_type(live, OBS_TEXT_INFO_WARNING);
 	}
 
+	p = obs_properties_add_list(props, S_MOTION_PRESET, T("MotionPreset"), OBS_COMBO_TYPE_LIST,
+				    OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(p, T("MotionPreset.Cinematic"), (int)MotionPreset::Cinematic);
+	obs_property_list_add_int(p, T("MotionPreset.Smooth"), (int)MotionPreset::Smooth);
+	obs_property_list_add_int(p, T("MotionPreset.Responsive"), (int)MotionPreset::Responsive);
+	obs_property_list_add_int(p, T("MotionPreset.Fast"), (int)MotionPreset::Fast);
+	obs_property_list_add_int(p, T("MotionPreset.Robotic"), (int)MotionPreset::Robotic);
+	obs_property_list_add_int(p, T("MotionPreset.Custom"), (int)MotionPreset::Custom);
+	obs_property_set_long_description(p, T("MotionPreset.Help"));
+	obs_property_set_modified_callback(p, motion_preset_modified);
+
 	obs_properties_add_bool(props, S_ENABLED, T("Enabled"));
 
 	p = obs_properties_add_list(props, S_DETECT_MODE, T("DetectMode"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
@@ -434,6 +482,11 @@ static obs_properties_t *reframe_properties(void *data)
 
 	/* Motion */
 	obs_properties_t *motion = obs_properties_create();
+	p = obs_properties_add_list(motion, S_CURVE, T("Curve"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(p, T("Curve.Spring"), (int)MotionCurve::Spring);
+	obs_property_list_add_int(p, T("Curve.EaseInOut"), (int)MotionCurve::EaseInOut);
+	obs_property_list_add_int(p, T("Curve.EaseOut"), (int)MotionCurve::EaseOut);
+	obs_property_list_add_int(p, T("Curve.Linear"), (int)MotionCurve::Linear);
 	p = obs_properties_add_float_slider(motion, S_PAN_SMOOTH, T("PanSmooth"), 0.05, 4.0, 0.05);
 	obs_property_float_set_suffix(p, " s");
 	p = obs_properties_add_float_slider(motion, S_ZOOM_SMOOTH, T("ZoomSmooth"), 0.05, 4.0, 0.05);
@@ -489,6 +542,17 @@ static void hotkey_unlock(void *data, obs_hotkey_id, obs_hotkey_t *, bool presse
 		unlock_clicked(nullptr, nullptr, data);
 }
 
+static void hotkey_preset(void *data, obs_hotkey_id, obs_hotkey_t *, bool pressed)
+{
+	if (!pressed)
+		return;
+	auto *hk = static_cast<reframe_filter::PresetHotkey *>(data);
+	obs_data_t *upd = obs_data_create();
+	obs_data_set_int(upd, S_MOTION_PRESET, (int)hk->preset);
+	obs_source_update(hk->filter->source, upd); /* stores the setting and calls update() */
+	obs_data_release(upd);
+}
+
 static void *reframe_create(obs_data_t *settings, obs_source_t *source)
 {
 	auto *f = new reframe_filter();
@@ -511,6 +575,25 @@ static void *reframe_create(obs_data_t *settings, obs_source_t *source)
 	f->hk_lock = obs_hotkey_register_source(source, "AutoReframe.Lock", T("Hotkey.Lock"), hotkey_lock, f);
 	f->hk_unlock = obs_hotkey_register_source(source, "AutoReframe.Unlock", T("Hotkey.Unlock"), hotkey_unlock, f);
 
+	static const struct {
+		MotionPreset preset;
+		const char *name;
+		const char *text;
+	} kPresetKeys[5] = {
+		{MotionPreset::Cinematic, "AutoReframe.Style.Cinematic", "Hotkey.Style.Cinematic"},
+		{MotionPreset::Smooth, "AutoReframe.Style.Smooth", "Hotkey.Style.Smooth"},
+		{MotionPreset::Responsive, "AutoReframe.Style.Responsive", "Hotkey.Style.Responsive"},
+		{MotionPreset::Fast, "AutoReframe.Style.Fast", "Hotkey.Style.Fast"},
+		{MotionPreset::Robotic, "AutoReframe.Style.Robotic", "Hotkey.Style.Robotic"},
+	};
+	for (int i = 0; i < 5; i++) {
+		auto &hk = f->preset_hotkeys[i];
+		hk.filter = f;
+		hk.preset = kPresetKeys[i].preset;
+		hk.id = obs_hotkey_register_source(source, kPresetKeys[i].name, T(kPresetKeys[i].text), hotkey_preset,
+						   &hk);
+	}
+
 	obs_data_set_int(settings, S_TARGET, 0); /* track ids do not survive a restart */
 	reframe_update(f, settings);
 	return f;
@@ -525,6 +608,9 @@ static void reframe_destroy(void *data)
 		obs_hotkey_unregister(f->hk_lock);
 	if (f->hk_unlock != OBS_INVALID_HOTKEY_ID)
 		obs_hotkey_unregister(f->hk_unlock);
+	for (auto &hk : f->preset_hotkeys)
+		if (hk.id != OBS_INVALID_HOTKEY_ID)
+			obs_hotkey_unregister(hk.id);
 
 	f->worker.reset(); /* joins the inference thread */
 
