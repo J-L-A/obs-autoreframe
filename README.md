@@ -4,6 +4,14 @@
 
 Automatic reframing for [OBS Studio](https://obsproject.com). Add the **Auto Reframe** filter to any video source (a webcam, a capture card, a media file) and it follows the faces or people in the shot with a smooth digital pan and zoom, like a camera operator would.
 
+| What the plugin sees | What your audience sees (16:9) |
+|---|---|
+| ![Analysis view: every face is numbered and the blue box is the crop window](docs/images/analysis-view.jpg) | ![Result: the 16:9 crop that keeps all seven people in frame](docs/images/result-16x9.jpg) |
+
+![Following person 3 in a 9:16 vertical output: analysis view on the left, result on the right](docs/images/follow-vertical.jpg)
+
+*Above: Follow set to Person 3 with a 9:16 output. The chosen person is outlined in red, the other people in yellow, and the blue box is the crop window. Photo: NASA, public domain (see [image credits](#image-credits)).*
+
 - **Faces or full bodies**: YuNet for faces, YOLOX-Nano for people. You can also track faces and fall back to bodies when no face is visible.
 - **Choose who to follow**: pick a person from a numbered list in the filter properties, and the filter keeps following them even if they leave the frame for a moment. Or let it decide: keep everyone in frame, follow the largest person or follow the most centered one.
 - **Motion styles**: one menu sets how the camera moves: Cinematic, Smooth, Responsive, Fast or Robotic. Each style is a speed curve (damped spring, ease in and out, ease out or linear) with matching timing and dead zone, and none of them overshoots. Choose Custom to set everything by hand. When everyone leaves, the framing holds for a moment and then returns to a wide shot.
@@ -48,6 +56,8 @@ Restart OBS, right-click a source, open **Filters**, and add **Auto Reframe** un
 | Inference device | CPU (default), or GPU through CoreML or DirectML |
 
 ### Motion styles
+
+![Position over time for each motion style during a pan across a quarter of the frame](docs/images/motion-styles.png)
 
 | Style | Speed curve | Pan across a quarter of the frame | Feel |
 |---|---|---|---|
@@ -102,6 +112,10 @@ ctest --test-dir build_tests -C Release --output-on-failure
 ## Roadmap
 
 - v0.2: PTZ camera control (VISCA over IP and VISCA over serial) that uses the same tracking to move a real camera.
+
+## Image credits
+
+The reference images show the plugin running on *Expedition 64 inflight crew portrait* by NASA (public domain), via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Expedition_64_inflight_crew_portrait_(2).jpg). Its use here does not imply endorsement by NASA.
 
 ## License
 

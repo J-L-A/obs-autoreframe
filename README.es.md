@@ -4,6 +4,14 @@
 
 Reencuadre automático para [OBS Studio](https://obsproject.com). Añade el filtro **Reencuadre automático** a cualquier fuente de vídeo (una webcam, una capturadora o un archivo multimedia) y seguirá las caras o a las personas del plano con un desplazamiento y un zoom digitales suaves, como haría un operador de cámara.
 
+| Lo que ve el plugin | Lo que ve tu público (16:9) |
+|---|---|
+| ![Vista de análisis: cada cara lleva un número y el recuadro azul es la ventana de recorte](docs/images/analysis-view.jpg) | ![Resultado: el recorte 16:9 que mantiene a las siete personas en el plano](docs/images/result-16x9.jpg) |
+
+![Siguiendo a la persona 3 con salida vertical 9:16: vista de análisis a la izquierda y resultado a la derecha](docs/images/follow-vertical.jpg)
+
+*Arriba: "Seguir a" en Persona 3 con salida 9:16. La persona elegida aparece en rojo, las demás en amarillo, y el recuadro azul es la ventana de recorte. Foto: NASA, dominio público (consulta los [créditos de las imágenes](#créditos-de-las-imágenes)).*
+
 - **Caras o cuerpo completo**: YuNet para caras y YOLOX-Nano para personas. También puede seguir caras y pasar a cuerpos cuando no se ve ninguna cara.
 - **Elige a quién seguir**: escoge a una persona de una lista numerada en las propiedades del filtro y el filtro la seguirá aunque salga del plano un momento. O deja que decida él: encuadrar a todos, seguir a la persona más grande o a la más centrada.
 - **Estilos de movimiento**: un solo menú decide cómo se mueve la cámara: Cinematográfico, Suave, Ágil, Rápido o Robótico. Cada estilo es una curva de velocidad (muelle amortiguado, aceleración y frenada suaves, arranque rápido con frenada suave, o lineal) con sus tiempos y zona muerta, y ninguno rebota. Elige Personalizado para ajustarlo todo a mano. Si no queda nadie, el encuadre se mantiene un momento y después vuelve al plano general.
@@ -48,6 +56,8 @@ Reinicia OBS, haz clic derecho sobre una fuente, abre **Filtros** y añade **Ree
 | Dispositivo de inferencia | CPU (por defecto), o GPU mediante CoreML o DirectML |
 
 ### Estilos de movimiento
+
+![Posición a lo largo del tiempo para cada estilo de movimiento durante un paneo de un cuarto del plano](docs/images/motion-styles-es.png)
 
 | Estilo | Curva de velocidad | Paneo de un cuarto del plano | Carácter |
 |---|---|---|---|
@@ -102,6 +112,10 @@ ctest --test-dir build_tests -C Release --output-on-failure
 ## Hoja de ruta
 
 - v0.2: control de cámaras PTZ (VISCA over IP y VISCA por puerto serie) que usa el mismo seguimiento para mover una cámara real.
+
+## Créditos de las imágenes
+
+Las imágenes de referencia muestran el plugin sobre *Expedition 64 inflight crew portrait*, de la NASA (dominio público), vía [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Expedition_64_inflight_crew_portrait_(2).jpg). Su uso aquí no implica ningún respaldo de la NASA.
 
 ## Licencia
 

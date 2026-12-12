@@ -10,6 +10,7 @@ obs-autoreframe is licensed under the GNU General Public License v2.0 or later
 | ONNX Runtime 1.23.2 (1.23.0 DirectML build on Windows) | Neural network inference, shipped with the plugin binaries | MIT, Copyright (c) Microsoft Corporation | https://github.com/microsoft/onnxruntime |
 | DirectML 1.15.4 (Windows only) | GPU inference on Windows | Microsoft DirectML license (redistributable) | https://www.nuget.org/packages/Microsoft.AI.DirectML |
 | obs-plugintemplate | Build system and CI | GPL-2.0 | https://github.com/obsproject/obs-plugintemplate |
+| *Expedition 64 inflight crew portrait* (NASA) | Source photo of the reference images in `docs/images` (README only, not shipped with the plugin) | Public domain (NASA) | https://commons.wikimedia.org/wiki/File:Expedition_64_inflight_crew_portrait_(2).jpg |
 
 The model files are unmodified copies of the upstream releases.
 
